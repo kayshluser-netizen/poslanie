@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>🎄 Новогодняя Ёлка Желаний v6</title>
+<title>✨ Послание на экран</title>
 <script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js"></script>
 <script src="https://unpkg.com/mqtt@4.3.7/dist/mqtt.min.js"></script>
 <style>
@@ -251,7 +251,7 @@
   .op-qr-panel #opQrcode { display: inline-block; padding: 8px; background: #fff; border-radius: 8px; }
   .op-qr-panel .qr-hint { color: #666; font-size: 0.75em; margin-top: 8px; }
 
-  /* ===== Экран гостей (ёлка) ===== */
+  /* ===== Экран гостей ===== */
   .guest-screen {
     position: fixed; inset: 0; z-index: 50;
     display: flex; align-items: center; justify-content: center;
@@ -286,9 +286,6 @@
     filter: drop-shadow(0 0 20px rgba(0,255,100,0.3));
     pointer-events: none;
     z-index: 1;
-  }
-
-
   }
 
   .greeting-bubble {
@@ -473,7 +470,7 @@
         <div style="color:#888; margin:auto; text-align:center; padding:20px;">Очередь пуста</div>
       </div>
 
-      <h3 style="margin-top:25px;">🎨 Слова на ёлке</h3>
+      <h3 style="margin-top:25px;">🎨 Слова на экране</h3>
       <div class="input-row">
         <input type="text" class="op-input" id="wordInput" placeholder="Введите слово (без модерации)..." maxlength="20">
         <button class="btn add-btn" onclick="addWord()">➕ Добавить</button>
@@ -496,10 +493,10 @@
 
       <button class="btn upload-btn tree" id="treeUploadBtn" onclick="document.getElementById('treeFileInput').click()">
         <span class="status-dot"></span>
-        🎄 Загрузить изображение ёлки
+        🖼️ Загрузить главное изображение
       </button>
       <input type="file" id="treeFileInput" class="file-input" accept="image/jpeg,image/png,image/jpg,image/webp" onchange="handleTreeUpload(event)">
-      <p class="hint" style="margin-top:-8px; margin-bottom:12px;">Ёлка сразу появится на экране зрителей.</p>
+      <p class="hint" style="margin-top:-8px; margin-bottom:12px;">Изображение сразу появится на экране зрителей.</p>
 
       <button class="btn open-guest-btn" onclick="openGuestScreen()">
         🖥️ Открыть экран зрителей (новая вкладка)
@@ -516,8 +513,8 @@
       </div>
 
       <h3 style="margin-top: 20px;">✨ Финальная надпись</h3>
-      <input type="text" class="op-input big" id="finalInput" placeholder="С Новым Годом!" maxlength="100">
-      <p class="hint">Эта надпись появится после взрыва ёлки</p>
+      <input type="text" class="op-input big" id="finalInput" placeholder="Поздравляем!" maxlength="100">
+      <p class="hint">Эта надпись появится после салюта</p>
 
       <button class="btn start-btn" id="startBtn" onclick="startShow()" disabled>
         🚀 ЗАПУСТИТЬ МАГИЮ
@@ -529,20 +526,20 @@
   </div>
 </div>
 
-<!-- Экран гостей (ёлка с QR) -->
+<!-- Экран зрителей с QR -->
 <div class="guest-screen hidden" id="guestScreen">
   <div class="room-bg" id="roomBg"></div>
 
   <div class="tree-scene">
     <div class="tree-wrapper" id="treeWrapper">
-      <img class="tree-image hidden" id="treeImage" src="" alt="Ёлка">
+      <img class="tree-image hidden" id="treeImage" src="" alt="Изображение">
     </div>
     <div id="bubblesContainer"></div>
     <div id="magicContainer"></div>
     <div class="waiting-msg" id="waitingMsg">✨ Ожидание слов... ✨</div>
 
     <div class="qr-panel">
-      <h4>📱 Отправь слово на ёлку!</h4>
+      <h4>📱 Отправь своё слово!</h4>
       <div id="qrcode"></div>
       <div class="qr-hint">Наведи камеру телефона</div>
     </div>
@@ -552,11 +549,11 @@
 <!-- Экран отправки слов гостем -->
 <div class="send-screen hidden" id="sendScreen">
   <div class="send-card">
-    <div class="send-tree-icon">🎄</div>
-    <h1>Ёлка Желаний</h1>
-    <p class="subtitle">Введите ваше слово — после проверки оно появится на ёлке!</p>
+    <div class="send-tree-icon">✨</div>
+    <h1>Послание на экран</h1>
+    <p class="subtitle">Введите ваше слово — после проверки оно появится на экране!</p>
     <input type="text" class="send-input" id="sendInput" placeholder="Ваше слово..." maxlength="15" autocomplete="off">
-    <button class="send-btn" id="sendBtn" onclick="sendWord()">🎁 Отправить на ёлку</button>
+    <button class="send-btn" id="sendBtn" onclick="sendWord()">✨ Отправить</button>
     <div id="sendFeedback"></div>
     <div class="send-room-info" id="sendRoomInfo">Подключение...</div>
   </div>
@@ -587,6 +584,7 @@ let currentMode = null;
 let mqttConnected = false;
 let magicStarted = false;
 let hasShownBubbles = false;
+let lastShowId = null;
 
 // ===== Слова (единый источник правды) =====
 let words = [];            // [{id, word, color, fromGuest}]
@@ -642,6 +640,7 @@ const urlRoomId = parseRoomFromUrl();
 
 if (hash === '#guest') {
   currentMode = 'guest';
+  document.title = '🖥️ Послание на экран';
   roomId = urlRoomId || getOrCreateRoomId();
   document.getElementById('operatorScreen').classList.add('hidden');
   document.getElementById('sendScreen').classList.add('hidden');
@@ -649,6 +648,7 @@ if (hash === '#guest') {
   initGuestMode();
 } else if (hash === '#guest-send') {
   currentMode = 'send';
+  document.title = '✨ Послание на экран';
   roomId = urlRoomId || getOrCreateRoomId();
   document.getElementById('operatorScreen').classList.add('hidden');
   document.getElementById('guestScreen').classList.add('hidden');
@@ -656,6 +656,7 @@ if (hash === '#guest') {
   initSendMode();
 } else {
   currentMode = 'operator';
+  document.title = '🎛️ Послание на экран — Пульт';
   roomId = getOrCreateRoomId();
   document.getElementById('guestScreen').classList.add('hidden');
   document.getElementById('sendScreen').classList.add('hidden');
@@ -732,6 +733,23 @@ function onMqttConnected() {
   }
 }
 
+function publishShowState(phase, startId, finalMessage) {
+  if (!mqttClient || !mqttClient.connected) return false;
+  const payload = {
+    phase: phase,
+    startId: startId,
+    words: phase === 'magic' ? words : [],
+    finalMessage: finalMessage || ''
+  };
+  const topic = MQTT_TOPIC_PREFIX + roomId + '/show/state';
+  try {
+    mqttClient.publish(topic, JSON.stringify(payload), { qos: 1, retain: true });
+    return true;
+  } catch(e) {
+    return false;
+  }
+}
+
 function publishMessage(subtopic, data, retain) {
   if (!mqttClient || !mqttClient.connected) return false;
   const topic = MQTT_TOPIC_PREFIX + roomId + '/' + subtopic;
@@ -766,8 +784,15 @@ function handleMqttMessage(topic, data) {
     if (subtopic === 'operator/reset') {
       resetGuestScreen(!!data.clearAssets);
     }
-    if (subtopic === 'operator/start') {
-      startMagic(data.words || [], data.finalMessage);
+    if (subtopic === 'show/state') {
+      if (data.phase === 'magic') {
+        if (data.startId && data.startId === lastShowId) return;
+        lastShowId = data.startId;
+        startMagic(data.words || [], data.finalMessage);
+      } else if (data.phase === 'idle') {
+        lastShowId = null;
+        resetGuestScreen(false);
+      }
     }
     if (subtopic === 'operator/update-assets') {
       loadGuestAssets();
@@ -777,9 +802,9 @@ function handleMqttMessage(topic, data) {
       if (data.status === 'blocked') {
         showSendFeedback('🚫 ' + (data.reason || 'Слово запрещено правилами!'), 'error');
       } else if (data.status === 'pending') {
-        showSendFeedback('✅ Слово отправлено на проверку! Оно появится на ёлке после одобрения.', 'success');
+        showSendFeedback('✅ Слово отправлено на проверку! Оно появится на экране после одобрения.', 'success');
       } else if (data.status === 'full') {
-        showSendFeedback('😔 Ёлка уже заполнена!', 'error');
+        showSendFeedback('😔 Слов слишком много! Попробуйте чуть позже', 'error');
       } else if (data.status === 'rejected') {
         showSendFeedback('❌ Слово отклонено оператором.', 'error');
       }
@@ -873,7 +898,7 @@ function copyRoomId() {
   });
 }
 
-// ===== ИНИЦИАЛИЗАЦИЯ ГОСТЯ (ЁЛКА) =====
+// ===== ИНИЦИАЛИЗАЦИЯ ГОСТЯ =====
 function initGuestMode() {
   if (!roomId) {
     alert('Не указан ID комнаты! Откройте ссылку с экрана оператора.');
@@ -953,7 +978,7 @@ function sendWord() {
   });
 
   btn.disabled = false;
-  btn.textContent = '🎁 Отправить на ёлку';
+  btn.textContent = '✨ Отправить';
 
   if (!sent) {
     showSendFeedback('❌ Не удалось отправить. Проверьте интернет.', 'error');
@@ -1264,7 +1289,7 @@ function addWord() {
 
 // ===== СБРОС ВСЕГО =====
 function resetAll() {
-  if (!confirm('Сбросить всё: слова, очередь модерации, финальную надпись и фоны (комната и ёлка вернутся к стандартным)?')) return;
+  if (!confirm('Сбросить всё: слова, очередь модерации, финальную надпись и загруженные изображения?')) return;
 
   // 1. Слова и очередь
   words = [];
@@ -1292,24 +1317,49 @@ function resetAll() {
   // 4. Пустой retained-список: даже экран, открытый позже, получит чистоту
   publishMessage('words/state', { words: [] }, true);
   // 5. Сброс экрана зрителей + очистка фонов там
+  publishShowState('idle', 'idle-' + Date.now().toString(36), '');
   publishMessage('operator/reset', { clearAssets: true });
 }
 
 function startShow() {
   if (words.length === 0) return;
-  const finalMessage = document.getElementById('finalInput').value.trim() || 'С Новым Годом!';
+  const finalMessage = document.getElementById('finalInput').value.trim() || 'Поздравляем!';
   isStarted = true;
-  document.getElementById('startBtn').disabled = true;
-  document.getElementById('startBtn').textContent = '🎆 Магия запущена!';
-  publishMessage('operator/start', { words: words, finalMessage: finalMessage });
+  const btn = document.getElementById('startBtn');
+  btn.disabled = true;
+  btn.textContent = '⏳ Запускаю...';
+  const startId = 'start-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 7);
+
+  let attempts = 0;
+  function tryPublish() {
+    const ok = publishShowState('magic', startId, finalMessage);
+    if (ok) {
+      updateStatus('connected', '✅ Магия запущена — смотрите экран зрителей!');
+      btn.textContent = '🎆 Магия запущена!';
+      return;
+    }
+    attempts++;
+    if (attempts < 12) {
+      btn.textContent = '⏳ Нет связи, пробую ещё... (' + attempts + ')';
+      setTimeout(tryPublish, 500);
+    } else {
+      isStarted = false;
+      btn.textContent = '🚀 ЗАПУСТИТЬ МАГИЮ';
+      btn.disabled = words.length === 0;
+      updateStatus('error', '❌ Нет связи с сервером. Магия не отправлена — проверьте интернет и нажмите ещё раз.');
+    }
+  }
+  tryPublish();
+
   setTimeout(() => {
-    document.getElementById('startBtn').textContent = '🚀 ЗАПУСТИТЬ МАГИЮ';
-    document.getElementById('startBtn').disabled = words.length === 0;
+    if (!isStarted) return;
     isStarted = false;
+    btn.textContent = '🚀 ЗАПУСТИТЬ МАГИЮ';
+    btn.disabled = words.length === 0;
   }, 10000);
 }
 
-// ===== ГОСТЬ: ЁЛКА =====
+// ===== ГОСТЬ =====
 function loadGuestAssets() {
   const bg = getStoredAsset('ny-bg-asset');
   const tree = getStoredAsset('ny-tree-asset');
@@ -1412,7 +1462,7 @@ function startMagic(magicWords, finalMessage) {
     setTimeout(() => { container.innerHTML = ''; }, 1600);
   }, 2600);
 
-  // Ёлка крутится и взрывается параллельно
+  // Картинка в центре крутится и взрывается параллельно
   startTreeSequence(finalMessage);
 }
 
@@ -1558,7 +1608,7 @@ function resetGuestScreen(clearAssets) {
   const ctx = canvas.getContext('2d');
   ctx.clearRect(0, 0, canvas.width, canvas.height);
 
-  // Дефолтные фоны: пустое небо, без ёлки и без гирлянд
+  // Дефолтные фоны: пустое небо, без изображений
   if (clearAssets) {
     try {
       localStorage.removeItem('ny-bg-asset');
