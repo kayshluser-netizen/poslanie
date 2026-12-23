@@ -442,6 +442,28 @@
     background: rgba(79,172,254,0.15);
     border-radius: 10px; font-size: 0.85em; color: #4facfe;
   }
+  .mod-mode-switch { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; }
+  .mod-mode-btn {
+    flex: 1; min-width: 170px; padding: 12px 10px;
+    border-radius: 12px; border: 1px solid rgba(255,255,255,0.25);
+    background: rgba(255,255,255,0.06); color: #ddd;
+    cursor: pointer; font-size: 0.85em; transition: all 0.2s;
+  }
+  .mod-mode-btn:hover { background: rgba(255,255,255,0.12); }
+  .mod-mode-btn.active { background: #448aff; color: #fff; border-color: #448aff; font-weight: 600; }
+  .mod-mode-hint { font-size: 0.78em; color: #999; margin-top: 4px; line-height: 1.4; }
+  .op-status {
+    margin-top: 10px; padding: 8px 12px; border-radius: 10px;
+    font-size: 0.8em; background: rgba(255,255,255,0.06); color: #999;
+  }
+  .op-status.online { background: rgba(56,239,125,0.12); color: #38ef7d; }
+
+  .send-counter { font-size: 0.8em; color: rgba(255,255,255,0.6); margin-top: -8px; margin-bottom: 6px; text-align: right; }
+  .send-name-input { font-size: 0.95em; padding: 10px 14px; margin-top: 10px; background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.25); border-radius: 12px; color: #fff; text-align: center; }
+  .send-name-input::placeholder { color: rgba(255,255,255,0.45); }
+  .b-name, .mw-name { font-size: 0.45em; font-weight: 600; opacity: 0.75; margin-top: 2px; }
+  .greeting-bubble { white-space: normal; max-width: min(72vw, 520px); word-break: break-word; }
+  .magic-word { white-space: normal; max-width: 42vw; text-align: center; }
 </style>
 </head>
 <body>
@@ -470,15 +492,22 @@
         </div>
       </div>
 
-      <h3>📥 Очередь модерации</h3>
-      <p class="hint" style="margin-top:-10px; margin-bottom:15px;">Слова от гостей проходят цензуру. Одобрите или отклоните.</p>
+      <h3>⚙️ Модерация</h3>
+      <div class="mod-mode-switch" id="modModeSwitch">
+        <button class="mod-mode-btn active" id="modModeManual" onclick="setModerationMode('manual')">✋ Ручная модерация</button>
+        <button class="mod-mode-btn" id="modModeAuto" onclick="setModerationMode('auto')">🤖 Авто-цензура</button>
+      </div>
+      <p class="mod-mode-hint" id="modModeHint"></p>
+
+      <h3 style="margin-top:20px;">📥 Очередь модерации</h3>
+      <p class="hint" id="modQueueHint" style="margin-top:-10px; margin-bottom:15px;">Слова от гостей проходят цензуру. Одобрите или отклоните.</p>
       <div class="moderation-queue" id="moderationQueue">
         <div style="color:#888; margin:auto; text-align:center; padding:20px;">Очередь пуста</div>
       </div>
 
-      <h3 style="margin-top:25px;">🎨 Слова на экране</h3>
+      <h3 style="margin-top:25px;">✨ Послания на экране</h3>
       <div class="input-row">
-        <input type="text" class="op-input" id="wordInput" placeholder="Введите слово (без модерации)..." maxlength="20">
+        <input type="text" class="op-input" id="wordInput" placeholder="Введите послание (без модерации)..." maxlength="60">
         <button class="btn add-btn" onclick="addWord()">➕ Добавить</button>
       </div>
       <div class="words-list" id="wordsList">
@@ -567,10 +596,13 @@
   <div class="send-card">
     <div class="send-tree-icon">✨</div>
     <h1>Послание на экран</h1>
-    <p class="subtitle">Введите ваше слово — после проверки оно появится на экране!</p>
-    <input type="text" class="send-input" id="sendInput" placeholder="Ваше слово..." maxlength="15" autocomplete="off">
+    <p class="subtitle" id="sendSubtitle">Введите ваше послание — после проверки оно появится на экране!</p>
+    <input type="text" class="send-input" id="sendInput" placeholder="Ваше послание..." maxlength="60" autocomplete="off">
+    <div class="send-counter" id="sendCounter">0 / 60</div>
+    <input type="text" class="send-input send-name-input" id="senderName" placeholder="Подпись — необязательно" maxlength="15" autocomplete="off">
     <button class="send-btn" id="sendBtn" onclick="sendWord()">✨ Отправить</button>
     <div id="sendFeedback"></div>
+    <div class="op-status" id="opStatus">⏳ Оператор не на связи</div>
     <div class="send-room-info" id="sendRoomInfo">Подключение...</div>
   </div>
 </div>
@@ -604,6 +636,11 @@ let lastShowId = null;
 let guestWordScale = 1;
 let wordScale = 1;      // масштаб слов на экране (пульт -> зрители)
 let finalScale = 1;     // масштаб финальной надписи
+let moderationMode = 'manual';   // 'manual' | 'auto' — режим модерации слов гостей
+let processedMsgIds = new Set(); // дедупликация повторно доставленных слов гостей
+let activeSend = null;           // текущая отправка гостя: {msgId, word, color, retries, timers}
+let opLastSeen = 0;              // время последнего сигнала оператора (для страницы отправки)
+let opStatusTimer = null;
 
 // ===== Слова (единый источник правды) =====
 let words = [];            // [{id, word, color, fromGuest}]
@@ -742,8 +779,9 @@ function connectMqtt() {
 function onMqttConnected() {
   if (currentMode === 'operator') {
     updateStatus('connected', '✅ Подключено к серверу. Ожидание гостей...');
-    publishMessage('operator/ready', { roomId: roomId });
+    publishMessage('operator/ready', { roomId: roomId }, true);
     publishWordsState(); // удерживаемый список слов
+    publishMessage('moderation/state', { mode: moderationMode }, true); // удерживаемый режим модерации
     applyScaleUI();
     publishScale(); // удерживаемые настройки размера
   } else if (currentMode === 'guest') {
@@ -777,7 +815,7 @@ function publishMessage(subtopic, data, retain) {
   if (!mqttClient || !mqttClient.connected) return false;
   const topic = MQTT_TOPIC_PREFIX + roomId + '/' + subtopic;
   try {
-    mqttClient.publish(topic, JSON.stringify(data), { qos: 0, retain: !!retain });
+    mqttClient.publish(topic, JSON.stringify(data), { qos: 1, retain: !!retain });
     return true;
   } catch(e) {
     return false;
@@ -805,7 +843,7 @@ function handleMqttMessage(topic, data) {
       applyGuestScale(data.words, data.final);
     }
     if (subtopic === 'approved/word') {
-      if (data.word && !magicStarted) spawnBubble(data.word, data.color, data.id);
+      if (data.word && !magicStarted) spawnBubble(data.word, data.color, data.id, data.name);
     }
     if (subtopic === 'operator/reset') {
       resetGuestScreen(!!data.clearAssets);
@@ -826,15 +864,37 @@ function handleMqttMessage(topic, data) {
     }
   } else if (currentMode === 'send') {
     if (subtopic === 'send/feedback') {
-      if (data.status === 'blocked') {
-        showSendFeedback('🚫 ' + (data.reason || 'Слово запрещено правилами!'), 'error');
-      } else if (data.status === 'pending') {
-        showSendFeedback('✅ Слово отправлено на проверку! Оно появится на экране после одобрения.', 'success');
-      } else if (data.status === 'full') {
-        showSendFeedback('😔 Слов слишком много! Попробуйте чуть позже', 'error');
-      } else if (data.status === 'rejected') {
-        showSendFeedback('❌ Слово отклонено оператором.', 'error');
+      // Принимаем только ответы на свою отправку или без msgId (совместимость)
+      if (data.msgId) {
+        if (!activeSend || activeSend.msgId !== data.msgId) return;
+      } else if (activeSend && data.word && data.word !== activeSend.word) {
+        return;
       }
+      // Ответ оператора получен — доставка состоялась
+      if (activeSend) finishSend({ clearInput: true });
+      if (data.status === 'blocked') {
+        showSendFeedback('🚫 ' + (data.reason || 'Послание содержит запрещённые слова!'), 'error');
+      } else if (data.status === 'pending') {
+        showSendFeedback('✅ Послание отправлено на проверку! Оно появится на экране после одобрения.', 'success');
+      } else if (data.status === 'approved') {
+        showSendFeedback('🎉 Послание принято! Сейчас появится на экране!', 'success');
+      } else if (data.status === 'full') {
+        showSendFeedback('😔 Посланий слишком много! Попробуйте чуть позже', 'error');
+      } else if (data.status === 'rejected') {
+        showSendFeedback('❌ Послание отклонено оператором.', 'error');
+      }
+    }
+    if (subtopic === 'moderation/state') {
+      const sub = document.getElementById('sendSubtitle');
+      if (sub) {
+        sub.textContent = data.mode === 'auto'
+          ? 'Введите ваше слово — оно сразу появится на экране!'
+          : 'Введите ваше слово — после проверки оно появится на экране!';
+      }
+    }
+    if (subtopic === 'operator/ready') {
+      opLastSeen = Date.now();
+      updateOpStatus();
     }
   }
 }
@@ -856,9 +916,9 @@ function publishWordsState() {
   publishMessage('words/state', { words: words }, true);
 }
 
-function addWordToState(word, color, fromGuest, id) {
+function addWordToState(word, color, fromGuest, id, name) {
   words.push({ id: id || ('w' + Date.now() + Math.floor(Math.random() * 1000)),
-               word: word, color: color, fromGuest: !!fromGuest });
+               word: word, color: color, fromGuest: !!fromGuest, name: name || '' });
   publishWordsState();
   renderWordsList();
 }
@@ -867,6 +927,20 @@ function removeWordById(id) {
   words = words.filter(w => w.id !== id);
   publishWordsState();
   renderWordsList();
+}
+
+function wireSendForm() {
+  const input = document.getElementById('sendInput');
+  const cnt = document.getElementById('sendCounter');
+  if (input && cnt) {
+    const upd = () => { cnt.textContent = input.value.length + ' / 60'; };
+    input.addEventListener('input', upd);
+    upd();
+  }
+  const nameInput = document.getElementById('senderName');
+  if (nameInput) {
+    try { nameInput.value = localStorage.getItem('ny-sender-name') || ''; } catch(e) {}
+  }
 }
 
 // ===== ИНИЦИАЛИЗАЦИЯ ОПЕРАТОРА =====
@@ -887,10 +961,17 @@ function initOperatorMode() {
   renderWordsList();
   loadModerationQueue();
   loadStopwords();
+  loadModerationMode();
+  applyModerationUI();
   loadScales();
   applyScaleUI();
 
   connectMqtt();
+
+  // Сигнал присутствия оператора каждые 15 секунд — гости видят статус связи
+  setInterval(() => {
+    if (mqttConnected) publishMessage('operator/ready', { ts: Date.now() }, true);
+  }, 15000);
 
   setTimeout(generateOperatorQR, 300);
 }
@@ -962,6 +1043,7 @@ function generateGuestQR() {
 
 // ===== ИНИЦИАЛИЗАЦИЯ ОТПРАВКИ СЛОВА =====
 function initSendMode() {
+  wireSendForm();
   if (!roomId) {
     const info = document.getElementById('sendRoomInfo');
     info.textContent = '❌ Не указан ID комнаты. Откройте ссылку с QR-кода.';
@@ -977,6 +1059,10 @@ function initSendMode() {
   sendInput.focus();
 
   connectMqtt();
+
+  if (opStatusTimer) clearInterval(opStatusTimer);
+  updateOpStatus();
+  opStatusTimer = setInterval(updateOpStatus, 10000);
 }
 
 // ===== ОТПРАВКА СЛОВА ГОСТЕМ =====
@@ -985,13 +1071,21 @@ function sendWord() {
   const word = input.value.trim();
   const btn = document.getElementById('sendBtn');
 
-  if (!word) { showSendFeedback('⚠️ Введите слово!', 'error'); return; }
-  if (word.length < 2) { showSendFeedback('⚠️ Слово слишком короткое (мин. 2 символа)!', 'error'); return; }
-  if (word.length > 15) { showSendFeedback('⚠️ Слово слишком длинное (макс. 15 символов)!', 'error'); return; }
+  if (!word) { showSendFeedback('⚠️ Введите послание!', 'error'); return; }
+  if (word.length < 2) { showSendFeedback('⚠️ Послание слишком короткое (мин. 2 символа)!', 'error'); return; }
+  if (word.length > 60) { showSendFeedback('⚠️ Послание слишком длинное (макс. 60 символов)!', 'error'); return; }
   if (isBlocked(word)) {
-    showSendFeedback('🚫 Это слово запрещено правилами!', 'error');
-    input.value = '';
+    showSendFeedback('🚫 В послании запрещённые слова!', 'error');
     return;
+  }
+
+  let name = '';
+  const nameInput = document.getElementById('senderName');
+  if (nameInput) {
+    name = nameInput.value.trim();
+    if (name.length > 15) { showSendFeedback('⚠️ Подпись слишком длинная (макс. 15 символов)!', 'error'); return; }
+    if (name && isBlocked(name)) { showSendFeedback('🚫 В подписи запрещённые слова!', 'error'); return; }
+    try { localStorage.setItem('ny-sender-name', name); } catch(e) {}
   }
   if (!mqttConnected) {
     showSendFeedback('❌ Нет соединения с сервером. Проверьте интернет.', 'error');
@@ -1002,21 +1096,63 @@ function sendWord() {
   btn.textContent = '⏳ Отправка...';
 
   const color = bubbleColors[Math.floor(Math.random() * bubbleColors.length)];
-  const sent = publishMessage('send/word', {
-    word: word, color: color, fromGuest: true, timestamp: Date.now()
-  });
+  const msgId = 'm' + Date.now().toString(36) + Math.random().toString(36).substring(2, 7);
+  activeSend = { msgId: msgId, word: word, color: color, name: name, retries: 0, timers: [] };
 
+  const attempt = () => {
+    if (!activeSend || activeSend.msgId !== msgId) return; // уже получен ответ
+    const sent = publishMessage('send/word', {
+      word: word, color: color, name: name, fromGuest: true, timestamp: Date.now(), msgId: msgId
+    });
+    if (!sent) {
+      finishSend({ clearInput: false, text: '❌ Не удалось отправить. Проверьте интернет.', word: word });
+      return;
+    }
+    // Повтор каждые 2 секунды, пока не дойдёт ответ оператора (до 3 повторов)
+    const t = setTimeout(() => {
+      if (!activeSend || activeSend.msgId !== msgId) return;
+      activeSend.retries++;
+      if (activeSend.retries <= 3) {
+        btn.textContent = '⏳ Отправка... (' + activeSend.retries + ')';
+        attempt();
+      } else {
+        finishSend({ clearInput: false, text: '❌ Оператор не отвечает — послание не дошло. Проверьте связь и отправьте ещё раз.', word: word });
+      }
+    }, 2000);
+    activeSend.timers.push(t);
+  };
+  attempt();
+}
+
+// Завершение отправки: clearInput=true — слово принято, false — вернуть в поле, чтобы не потерялось
+function finishSend(result) {
+  const btn = document.getElementById('sendBtn');
+  const input = document.getElementById('sendInput');
+  if (activeSend) {
+    activeSend.timers.forEach(clearTimeout);
+    activeSend = null;
+  }
   btn.disabled = false;
   btn.textContent = '✨ Отправить';
-
-  if (!sent) {
-    showSendFeedback('❌ Не удалось отправить. Проверьте интернет.', 'error');
-    return;
+  if (result) {
+    if (result.clearInput) input.value = '';
+    else if (!input.value && result.word) input.value = result.word; // слово не потерялось
+    showSendFeedback(result.text || '', result.type || 'error');
   }
-
-  input.value = '';
-  showSendFeedback('⏳ Отправлено на проверку...', 'success');
   setTimeout(() => input.focus(), 100);
+}
+
+function updateOpStatus() {
+  const el = document.getElementById('opStatus');
+  if (!el) return;
+  const online = opLastSeen && (Date.now() - opLastSeen < 45000);
+  if (online) {
+    el.textContent = '✅ Оператор на связи';
+    el.classList.add('online');
+  } else {
+    el.textContent = '⏳ Оператор не на связи — слова доходят, как только он появится';
+    el.classList.remove('online');
+  }
 }
 
 function showSendFeedback(text, type) {
@@ -1043,21 +1179,76 @@ function isBlocked(word) {
   return getStopwords().some(sw => lower === sw.toLowerCase() || lower.includes(sw.toLowerCase()));
 }
 
+// ===== РЕЖИМ МОДЕРАЦИИ =====
+function loadModerationMode() {
+  try { moderationMode = localStorage.getItem('ny-moderation-mode') || 'manual'; } catch(e) { moderationMode = 'manual'; }
+  if (moderationMode !== 'auto' && moderationMode !== 'manual') moderationMode = 'manual';
+}
+
+function setModerationMode(mode) {
+  if (mode !== 'auto' && mode !== 'manual') return;
+  moderationMode = mode;
+  try { localStorage.setItem('ny-moderation-mode', mode); } catch(e) {}
+  applyModerationUI();
+  publishMessage('moderation/state', { mode: moderationMode }, true);
+}
+
+function applyModerationUI() {
+  const manualBtn = document.getElementById('modModeManual');
+  const autoBtn = document.getElementById('modModeAuto');
+  if (manualBtn) manualBtn.classList.toggle('active', moderationMode === 'manual');
+  if (autoBtn) autoBtn.classList.toggle('active', moderationMode === 'auto');
+  const hint = document.getElementById('modModeHint');
+  if (hint) {
+    hint.textContent = moderationMode === 'auto'
+      ? 'Авто-цензура: стоп-слова блокируются автоматически, остальные появляются на экране сразу.'
+      : 'Ручная модерация: каждое слово гости ждут вашего одобрения. Стоп-слова блокируются автоматически.';
+  }
+  const queueHint = document.getElementById('modQueueHint');
+  if (queueHint) {
+    queueHint.textContent = moderationMode === 'auto'
+      ? 'В авто-режиме очередь пуста — слова проходят сами. Стоп-слова блокируются.'
+      : 'Слова от гостей проходят цензуру. Одобрите или отклоните.';
+  }
+}
+
 // ===== ОБРАБОТКА НОВОГО СЛОВА (оператор) =====
 function handleNewWord(data) {
+  // Дедупликация: при повторах одно слово не попадает в очередь дважды
+  if (data.msgId) {
+    if (processedMsgIds.has(data.msgId)) return;
+    processedMsgIds.add(data.msgId);
+    if (processedMsgIds.size > 500) {
+      processedMsgIds.delete(processedMsgIds.values().next().value);
+    }
+  }
   if (isBlocked(data.word)) {
-    publishMessage('send/feedback', { status: 'blocked', reason: 'Слово запрещено правилам', word: data.word });
+    publishMessage('send/feedback', { status: 'blocked', reason: 'Послание содержит запрещённые слова', word: data.word, msgId: data.msgId });
+    return;
+  }
+  if (data.name && isBlocked(data.name)) {
+    publishMessage('send/feedback', { status: 'blocked', reason: 'Подпись содержит запрещённые слова', word: data.word, msgId: data.msgId });
+    return;
+  }
+  if (moderationMode === 'auto') {
+    // Авто-цензура: стоп-слова уже отсечены выше, остальные — сразу на экран
+    const id = 'w' + Date.now() + Math.floor(Math.random() * 1000);
+    publishMessage('approved/word', { word: data.word, color: data.color, id: id, fromGuest: true, name: data.name || '' });
+    addWordToState(data.word, data.color, true, id, data.name);
+    publishMessage('send/feedback', { status: 'approved', word: data.word, msgId: data.msgId });
     return;
   }
   pending.push({
     word: data.word,
     color: data.color,
     fromGuest: true,
+    name: data.name || '',
     timestamp: data.timestamp || Date.now()
   });
   savePending();
   loadModerationQueue();
   playNotificationSound();
+  publishMessage('send/feedback', { status: 'pending', word: data.word, msgId: data.msgId });
 }
 
 function savePending() {
@@ -1080,9 +1271,9 @@ function approveWord(index) {
 
   const id = 'w' + Date.now() + Math.floor(Math.random() * 1000);
   // Мгновенный пузырь на экране зрителей
-  publishMessage('approved/word', { word: item.word, color: item.color, id: id, fromGuest: true });
+  publishMessage('approved/word', { word: item.word, color: item.color, id: id, fromGuest: true, name: item.name || '' });
   // И в общий список (для магии и новых подключений)
-  addWordToState(item.word, item.color, true, id);
+  addWordToState(item.word, item.color, true, id, item.name);
 
   loadModerationQueue();
 }
@@ -1119,7 +1310,7 @@ function loadModerationQueue() {
     span.textContent = item.word;
     const badgeEl = document.createElement('span');
     badgeEl.className = 'from-badge';
-    badgeEl.textContent = item.fromGuest ? '👤 Гость' : '🎛️ Оператор';
+    badgeEl.textContent = item.fromGuest ? ('👤 ' + (item.name || 'Гость')) : '🎛️ Оператор';
     const btnOk = document.createElement('button');
     btnOk.className = 'mod-btn approve';
     btnOk.textContent = '✓';
@@ -1456,11 +1647,11 @@ function syncWordsFromState(stateWords) {
   if (magicStarted) return; // во время магии ничего не подсыпаем
   stateWords.forEach((w, i) => {
     if (!w || !w.id || shownIds.has(w.id)) return;
-    setTimeout(() => spawnBubble(w.word, w.color, w.id), Math.random() * 1500 + i * 400);
+    setTimeout(() => spawnBubble(w.word, w.color, w.id, w.name), Math.random() * 1500 + i * 400);
   });
 }
 
-function spawnBubble(word, color, id) {
+function spawnBubble(word, color, id, name) {
   if (magicStarted) return;
   if (id) {
     if (shownIds.has(id)) return;
@@ -1470,7 +1661,19 @@ function spawnBubble(word, color, id) {
   const container = document.getElementById('bubblesContainer');
   const bubble = document.createElement('div');
   bubble.className = 'greeting-bubble';
-  bubble.textContent = word;
+  const wlen = word.length;
+  const fsz = wlen <= 12 ? 1.1 : wlen <= 24 ? 0.95 : wlen <= 40 ? 0.8 : 0.65;
+  bubble.style.fontSize = 'calc(' + fsz + 'em * var(--word-scale, 1))';
+  const tspan = document.createElement('span');
+  tspan.className = 'b-text';
+  tspan.textContent = word;
+  bubble.appendChild(tspan);
+  if (name) {
+    const nspan = document.createElement('div');
+    nspan.className = 'b-name';
+    nspan.textContent = '— ' + name;
+    bubble.appendChild(nspan);
+  }
   bubble.style.color = color;
   bubble.style.boxShadow = `0 5px 20px rgba(0,0,0,0.3), 0 0 30px ${color}`;
 
@@ -1533,6 +1736,12 @@ function startMagic(magicWords, finalMessage) {
     const el = document.createElement('div');
     el.className = 'magic-word';
     el.textContent = w.word;
+    if (w.name) {
+      const nEl = document.createElement('div');
+      nEl.className = 'mw-name';
+      nEl.textContent = '— ' + w.name;
+      el.appendChild(nEl);
+    }
     const col = i % cols;
     const row = Math.floor(i / cols);
     const cellW = 100 / cols;
@@ -1541,7 +1750,7 @@ function startMagic(magicWords, finalMessage) {
     const y = 14 + cellH * row + cellH * (0.2 + Math.random() * 0.6);
     el.style.left = Math.min(92, Math.max(6, x)) + '%';
     el.style.top = Math.min(80, Math.max(8, y)) + '%';
-    el.style.fontSize = ((Math.random() * 1.6 + 2.4) * guestWordScale) + 'rem';
+    el.style.fontSize = ((Math.random() * 1.6 + 2.4) * guestWordScale * Math.max(0.5, Math.min(1, 14 / Math.max(14, w.word.length)))) + 'rem';
     el.style.color = w.color || '#ffd700';
     container.appendChild(el);
     setTimeout(() => el.classList.add('in'), 50);
