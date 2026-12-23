@@ -295,7 +295,7 @@
     border-radius: 25px;
     color: #1a0033;
     font-weight: bold;
-    font-size: 1.1em;
+    font-size: calc(1.1em * var(--word-scale, 1));
     text-align: center;
     box-shadow: 0 5px 20px rgba(0,0,0,0.3), 0 0 30px currentColor;
     z-index: 15;
@@ -348,8 +348,11 @@
     transition: opacity 1s;
   }
   .final-message.show { opacity: 1; }
+  .scale-row label { display: block; color: #e8e0ff; font-size: 0.95em; margin-top: 8px; }
+  .scale-row input[type=range] { width: 100%; margin: 6px 0 4px; accent-color: #8f5cff; cursor: pointer; }
+  .scale-row .scale-reset { margin-top: 8px; padding: 8px 14px; font-size: 0.9em; }
   .final-text {
-    font-size: 6vw; font-weight: 900;
+    font-size: calc(6vw * var(--final-scale, 1)); font-weight: 900;
     text-align: center; color: #fff;
     text-shadow: 0 0 20px #ffd700, 0 0 40px #ff6b00, 0 0 80px #ff0080, 0 0 120px #ff0080;
     animation: glowPulse 2s infinite;
@@ -515,6 +518,16 @@
         <p class="hint">Слова из этого списка блокируются автоматически.</p>
       </div>
 
+      <h3 style="margin-top: 20px;">🔤 Размер шрифта</h3>
+      <div class="scale-row">
+        <label>Слова на экране: <b id="wordScaleVal">100%</b></label>
+        <input type="range" min="50" max="200" step="5" value="100" id="wordScaleRange" oninput="onWordScale(this.value)">
+        <label>Финальная надпись: <b id="finalScaleVal">100%</b></label>
+        <input type="range" min="50" max="200" step="5" value="100" id="finalScaleRange" oninput="onFinalScale(this.value)">
+        <button class="btn scale-reset" onclick="resetScales()">↩️ Обычный размер</button>
+      </div>
+      <p class="hint">Настройка применяется на экране зрителей сразу и сохраняется для этого устройства.</p>
+
       <h3 style="margin-top: 20px;">✨ Финальная надпись</h3>
       <input type="text" class="op-input big" id="finalInput" placeholder="Поздравляем!" maxlength="100">
       <p class="hint">Эта надпись появится после салюта</p>
@@ -588,6 +601,7 @@ let mqttConnected = false;
 let magicStarted = false;
 let hasShownBubbles = false;
 let lastShowId = null;
+let guestWordScale = 1;
 
 // ===== Слова (единый источник правды) =====
 let words = [];            // [{id, word, color, fromGuest}]
@@ -728,6 +742,8 @@ function onMqttConnected() {
     updateStatus('connected', '✅ Подключено к серверу. Ожидание гостей...');
     publishMessage('operator/ready', { roomId: roomId });
     publishWordsState(); // удерживаемый список слов
+    applyScaleUI();
+    publishScale(); // удерживаемые настройки размера
   } else if (currentMode === 'guest') {
     publishMessage('guest/ready', { roomId: roomId });
     loadGuestAssets();
@@ -742,7 +758,9 @@ function publishShowState(phase, startId, finalMessage) {
     phase: phase,
     startId: startId,
     words: phase === 'magic' ? words : [],
-    finalMessage: finalMessage || ''
+    finalMessage: finalMessage || '',
+    scale: { words: typeof wordScale !== 'undefined' ? wordScale : 1,
+             final: typeof finalScale !== 'undefined' ? finalScale : 1 }
   };
   const topic = MQTT_TOPIC_PREFIX + roomId + '/show/state';
   try {
@@ -781,6 +799,9 @@ function handleMqttMessage(topic, data) {
     if (subtopic === 'words/state') {
       syncWordsFromState(data.words || []);
     }
+    if (subtopic === 'ui/scale') {
+      applyGuestScale(data.words, data.final);
+    }
     if (subtopic === 'approved/word') {
       if (data.word && !magicStarted) spawnBubble(data.word, data.color, data.id);
     }
@@ -791,6 +812,7 @@ function handleMqttMessage(topic, data) {
       if (data.phase === 'magic') {
         if (data.startId && data.startId === lastShowId) return;
         lastShowId = data.startId;
+        if (data.scale) applyGuestScale(data.scale.words, data.scale.final);
         startMagic(data.words || [], data.finalMessage);
       } else if (data.phase === 'idle') {
         lastShowId = null;
@@ -863,6 +885,8 @@ function initOperatorMode() {
   renderWordsList();
   loadModerationQueue();
   loadStopwords();
+  loadScales();
+  applyScaleUI();
 
   connectMqtt();
 
@@ -1155,6 +1179,54 @@ function removeStopword(index) {
   loadStopwords();
 }
 
+// ===== РАЗМЕР ШРИФТА =====
+let wordScale = 1, finalScale = 1;
+
+function loadScales() {
+  try {
+    wordScale = parseFloat(localStorage.getItem('ny-word-scale')) || 1;
+    finalScale = parseFloat(localStorage.getItem('ny-final-scale')) || 1;
+  } catch(e) {}
+  wordScale = Math.min(2, Math.max(0.5, wordScale));
+  finalScale = Math.min(2, Math.max(0.5, finalScale));
+}
+
+function applyScaleUI() {
+  const wr = document.getElementById('wordScaleRange');
+  const fr = document.getElementById('finalScaleRange');
+  if (wr) {
+    wr.value = Math.round(wordScale * 100);
+    document.getElementById('wordScaleVal').textContent = Math.round(wordScale * 100) + '%';
+  }
+  if (fr) {
+    fr.value = Math.round(finalScale * 100);
+    document.getElementById('finalScaleVal').textContent = Math.round(finalScale * 100) + '%';
+  }
+}
+
+function publishScale() {
+  publishMessage('ui/scale', { words: wordScale, final: finalScale }, true);
+}
+
+function onWordScale(v) {
+  wordScale = v / 100;
+  applyScaleUI();
+  try { localStorage.setItem('ny-word-scale', wordScale); } catch(e) {}
+  publishScale();
+}
+
+function onFinalScale(v) {
+  finalScale = v / 100;
+  applyScaleUI();
+  try { localStorage.setItem('ny-final-scale', finalScale); } catch(e) {}
+  publishScale();
+}
+
+function resetScales() {
+  onWordScale(100);
+  onFinalScale(100);
+}
+
 // ===== УВЕДОМЛЕНИЯ =====
 function playNotificationSound() {
   try {
@@ -1433,6 +1505,18 @@ function nextFrame(fn) {
 }
 
 function startMagic(magicWords, finalMessage) {
+function applyGuestScale(ws, fs) {
+  ws = parseFloat(ws); fs = parseFloat(fs);
+  if (isFinite(ws) && ws > 0) {
+    guestWordScale = Math.min(2, Math.max(0.5, ws));
+    document.documentElement.style.setProperty('--word-scale', guestWordScale);
+  }
+  if (isFinite(fs) && fs > 0) {
+    document.documentElement.style.setProperty('--final-scale', Math.min(2, Math.max(0.5, fs)));
+  }
+}
+
+function startMagic(magicWords, finalMessage) {
   magicStarted = true;
   wordBurstDone = false;
   const bubbles = document.getElementById('bubblesContainer');
@@ -1458,7 +1542,7 @@ function startMagic(magicWords, finalMessage) {
     const y = 14 + cellH * row + cellH * (0.2 + Math.random() * 0.6);
     el.style.left = Math.min(92, Math.max(6, x)) + '%';
     el.style.top = Math.min(80, Math.max(8, y)) + '%';
-    el.style.fontSize = (Math.random() * 1.6 + 2.4) + 'rem';
+    el.style.fontSize = ((Math.random() * 1.6 + 2.4) * guestWordScale) + 'rem';
     el.style.color = w.color || '#ffd700';
     container.appendChild(el);
     setTimeout(() => el.classList.add('in'), 50);
