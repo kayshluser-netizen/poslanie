@@ -602,6 +602,8 @@ let magicStarted = false;
 let hasShownBubbles = false;
 let lastShowId = null;
 let guestWordScale = 1;
+let wordScale = 1;      // масштаб слов на экране (пульт -> зрители)
+let finalScale = 1;     // масштаб финальной надписи
 
 // ===== Слова (единый источник правды) =====
 let words = [];            // [{id, word, color, fromGuest}]
@@ -1180,8 +1182,6 @@ function removeStopword(index) {
 }
 
 // ===== РАЗМЕР ШРИФТА =====
-let wordScale = 1, finalScale = 1;
-
 function loadScales() {
   try {
     wordScale = parseFloat(localStorage.getItem('ny-word-scale')) || 1;
@@ -1504,7 +1504,6 @@ function nextFrame(fn) {
   requestAnimationFrame(once);
 }
 
-function startMagic(magicWords, finalMessage) {
 function applyGuestScale(ws, fs) {
   ws = parseFloat(ws); fs = parseFloat(fs);
   if (isFinite(ws) && ws > 0) {
