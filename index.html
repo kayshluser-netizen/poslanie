@@ -615,7 +615,17 @@
 
 <script>
 // ===== КОНФИГУРАЦИЯ =====
-const MQTT_BROKER = 'wss://broker.hivemq.com:8884/mqtt';
+// Список публичных брокеров: если основной рвёт связь, автоматически переходим на запасной
+const MQTT_BROKERS = [
+  'wss://broker.hivemq.com:8884/mqtt',
+  'wss://broker.emqx.io:8084/mqtt',
+  'wss://test.mosquitto.org:8081/mqtt'
+];
+const MQTT_BROKER = MQTT_BROKERS[0];
+let brokerIndex = 0;        // текущий брокер
+let connFailures = 0;       // разрывы подряд
+let lastConnectTime = 0;    // когда подключились
+let switchingBroker = false;
 const MQTT_TOPIC_PREFIX = 'ny-tree-game/';
 
 const DEFAULT_STOPWORDS = [
@@ -721,6 +731,23 @@ if (hash === '#guest') {
 }
 
 // ===== MQTT =====
+function handleDisconnect(statusText) {
+  mqttConnected = false;
+  // Если связь держалась долго — это не брак брокера, сбрасываем счётчик
+  if (lastConnectTime && Date.now() - lastConnectTime > 25000) connFailures = 0;
+  connFailures++;
+  if (switchingBroker) { updateStatus('waiting', statusText); return; }
+  if (connFailures >= 2) {
+    switchingBroker = true;
+    brokerIndex = (brokerIndex + 1) % MQTT_BROKERS.length;
+    updateStatus('waiting', '🔄 Пробую запасной сервер (это редко, около минуты)...');
+    try { mqttClient.end(true); } catch(e) {}
+    setTimeout(connectMqtt, 800);
+    return;
+  }
+  updateStatus('waiting', statusText);
+}
+
 function connectMqtt() {
   if (!roomId) {
     updateStatus('error', '❌ Не указан ID комнаты');
@@ -734,7 +761,7 @@ function connectMqtt() {
   const clientId = 'ny-' + currentMode + '-' + Math.random().toString(36).substring(2, 10);
 
   try {
-    mqttClient = mqtt.connect(MQTT_BROKER, {
+    mqttClient = mqtt.connect(MQTT_BROKERS[brokerIndex], {
       clientId: clientId,
       clean: true,
       connectTimeout: 10000,
@@ -743,6 +770,9 @@ function connectMqtt() {
 
     mqttClient.on('connect', () => {
       mqttConnected = true;
+      lastConnectTime = Date.now();
+      connFailures = 0;
+      switchingBroker = false;
       const topic = MQTT_TOPIC_PREFIX + roomId + '/#';
       mqttClient.subscribe(topic, (err) => {
         if (err) {
@@ -762,14 +792,12 @@ function connectMqtt() {
       }
     });
 
-    mqttClient.on('error', () => {
-      mqttConnected = false;
-      updateStatus('error', '❌ Ошибка подключения');
-    });
+    mqttClient.on('error', () => { handleDisconnect('❌ Ошибка подключения'); });
 
-    mqttClient.on('offline', () => {
-      mqttConnected = false;
-      updateStatus('waiting', '⏳ Переподключение...');
+    mqttClient.on('offline', () => { handleDisconnect('⏳ Переподключение...'); });
+
+    mqttClient.on('close', () => {
+      if (mqttConnected) handleDisconnect('⏳ Переподключение...');
     });
   } catch(e) {
     updateStatus('error', '❌ Не удалось подключиться');
