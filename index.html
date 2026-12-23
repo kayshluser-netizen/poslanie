@@ -2,7 +2,7 @@
 <html lang="ru">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
 <title>✨ Послание на экран</title>
 <script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js"></script>
 <script src="https://unpkg.com/mqtt@4.3.7/dist/mqtt.min.js"></script>
@@ -394,6 +394,8 @@
     display: flex; flex-direction: column;
     align-items: center; justify-content: center;
     padding: 20px;
+    padding-bottom: 40px; /* Оптимизация: защита от перекрытия клавиатурой */
+    padding-bottom: calc(40px + env(safe-area-inset-bottom));
     background: linear-gradient(135deg, #1a0033 0%, #0d001a 50%, #1a0033 100%);
     overflow-y: auto;
   }
@@ -406,6 +408,7 @@
     text-align: center;
     backdrop-filter: blur(20px);
     box-shadow: 0 20px 60px rgba(0,0,0,0.5);
+    margin-bottom: 20px; /* Оптимизация: место для скролла на мобильных */
   }
   .send-card h1 {
     font-size: 2.2em; color: #ffd700; margin-bottom: 10px;
@@ -600,7 +603,7 @@
     <input type="text" class="send-input" id="sendInput" placeholder="Ваше послание..." maxlength="60" autocomplete="off">
     <div class="send-counter" id="sendCounter">0 / 60</div>
     <input type="text" class="send-input send-name-input" id="senderName" placeholder="Подпись — необязательно" maxlength="15" autocomplete="off">
-    <button class="send-btn" id="sendBtn" onclick="sendWord()">✨ Отправить</button>
+    <button class="send-btn" id="sendBtn" onclick="sendWord()" disabled>⏳ Подключение...</button>
     <div id="sendFeedback"></div>
     <div class="op-status" id="opStatus">⏳ Оператор не на связи</div>
     <div class="send-room-info" id="sendRoomInfo">Подключение...</div>
@@ -615,16 +618,14 @@
 
 <script>
 // ===== КОНФИГУРАЦИЯ =====
-// Список публичных брокеров: если основной рвёт связь, автоматически переходим на запасной
 const MQTT_BROKERS = [
   'wss://broker.hivemq.com:8884/mqtt',
   'wss://broker.emqx.io:8084/mqtt',
   'wss://test.mosquitto.org:8081/mqtt'
 ];
-const MQTT_BROKER = MQTT_BROKERS[0];
-let brokerIndex = 0;        // текущий брокер
-let connFailures = 0;       // разрывы подряд
-let lastConnectTime = 0;    // когда подключились
+let brokerIndex = 0;
+let connFailures = 0;
+let lastConnectTime = 0;
 let switchingBroker = false;
 const MQTT_TOPIC_PREFIX = 'ny-tree-game/';
 
@@ -644,19 +645,17 @@ let magicStarted = false;
 let hasShownBubbles = false;
 let lastShowId = null;
 let guestWordScale = 1;
-let wordScale = 1;      // масштаб слов на экране (пульт -> зрители)
-let finalScale = 1;     // масштаб финальной надписи
-let moderationMode = 'manual';   // 'manual' | 'auto' — режим модерации слов гостей
-let processedMsgIds = new Set(); // дедупликация повторно доставленных слов гостей
-let activeSend = null;           // текущая отправка гостя: {msgId, word, color, retries, timers}
-let opLastSeen = 0;              // время последнего сигнала оператора (для страницы отправки)
+let wordScale = 1;
+let finalScale = 1;
+let moderationMode = 'manual';
+let processedMsgIds = new Set();
+let activeSend = null;
+let opLastSeen = 0;
 let opStatusTimer = null;
-let probeClients = [];  // зонды пульта: держат указатель активного сервера на всех брокерах
+let probeClients = [];
 
-// ===== Слова (единый источник правды) =====
-let words = [];            // [{id, word, color, fromGuest}]
-const shownIds = new Set(); // слова, уже показанные на экране гостей
-
+let words = [];
+const shownIds = new Set();
 let pending = [];
 
 const bubbleColors = [
@@ -734,15 +733,14 @@ if (hash === '#guest') {
 // ===== MQTT =====
 function handleDisconnect(statusText) {
   mqttConnected = false;
-  // Если связь держалась долго — это не брак брокера, сбрасываем счётчик
   if (lastConnectTime && Date.now() - lastConnectTime > 25000) connFailures = 0;
   connFailures++;
   if (switchingBroker) { updateStatus('waiting', statusText); return; }
   if (connFailures >= 2) {
     switchingBroker = true;
     brokerIndex = (brokerIndex + 1) % MQTT_BROKERS.length;
-    publishPointerFromProbes(); // сообщаем гостям, за каким сервером идти
-    updateStatus('waiting', '🔄 Пробую запасной сервер (это редко, около минуты)...');
+    publishPointerFromProbes();
+    updateStatus('waiting', '🔄 Пробую запасной сервер...');
     try { mqttClient.end(true); } catch(e) {}
     setTimeout(connectMqtt, 800);
     return;
@@ -750,9 +748,6 @@ function handleDisconnect(statusText) {
   updateStatus('waiting', statusText);
 }
 
-// ===== Указатель активного сервера =====
-// Пульт публикует на ВСЕХ брокерах retained-сообщение с номером активного сервера.
-// Гости и экран следуют за пультом — так стенд никогда не разъезжается по разным серверам.
 function pointerTopic() {
   return MQTT_TOPIC_PREFIX + roomId + '/broker/pointer';
 }
@@ -778,7 +773,6 @@ function startBrokerProbes() {
         reconnectPeriod: 8000
       });
       c.on('connect', () => {
-        // При каждом подключении зонда — обновляем указатель (в т.ч. после обрывов)
         publishPointerFromProbes();
       });
       probeClients[i] = c;
@@ -792,7 +786,7 @@ function connectMqtt() {
     return;
   }
   if (typeof mqtt === 'undefined') {
-    updateStatus('error', '❌ Библиотека MQTT не загрузилась. Проверьте интернет и обновите страницу.');
+    updateStatus('error', '❌ Библиотека MQTT не загрузилась.');
     return;
   }
 
@@ -831,9 +825,7 @@ function connectMqtt() {
     });
 
     mqttClient.on('error', () => { handleDisconnect('❌ Ошибка подключения'); });
-
     mqttClient.on('offline', () => { handleDisconnect('⏳ Переподключение...'); });
-
     mqttClient.on('close', () => {
       if (mqttConnected) handleDisconnect('⏳ Переподключение...');
     });
@@ -846,16 +838,22 @@ function onMqttConnected() {
   if (currentMode === 'operator') {
     updateStatus('connected', '✅ Подключено к серверу. Ожидание гостей...');
     publishMessage('operator/ready', { roomId: roomId }, true);
-    publishWordsState(); // удерживаемый список слов
-    publishMessage('moderation/state', { mode: moderationMode }, true); // удерживаемый режим модерации
-    publishPointerFromProbes(); // указатель активного сервера на всех брокерах
+    publishWordsState();
+    publishMessage('moderation/state', { mode: moderationMode }, true);
+    publishPointerFromProbes();
     applyScaleUI();
-    publishScale(); // удерживаемые настройки размера
+    publishScale();
   } else if (currentMode === 'guest') {
     publishMessage('guest/ready', { roomId: roomId });
     loadGuestAssets();
   } else if (currentMode === 'send') {
     document.getElementById('sendRoomInfo').textContent = '✅ Подключено к комнате: ' + roomId;
+    // Оптимизация: разблокируем кнопку только после успешного подключения
+    const btn = document.getElementById('sendBtn');
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = '✨ Отправить';
+    }
   }
 }
 
@@ -892,7 +890,6 @@ function publishMessage(subtopic, data, retain) {
 function handleMqttMessage(topic, data) {
   const subtopic = topic.replace(MQTT_TOPIC_PREFIX + roomId + '/', '');
 
-  // Указатель активного сервера от пульта: если мы не на его сервере — переезжаем за ним
   if (subtopic === 'broker/pointer' && currentMode !== 'operator') {
     const idx = Number(data.broker);
     if (Number.isInteger(idx) && idx >= 0 && idx < MQTT_BROKERS.length && idx !== brokerIndex && !switchingBroker) {
@@ -912,9 +909,7 @@ function handleMqttMessage(topic, data) {
       handleNewWord(data);
     }
   } else if (currentMode === 'guest') {
-    if (subtopic === 'operator/ready') {
-      // оператор на связи
-    }
+    if (subtopic === 'operator/ready') { /* оператор на связи */ }
     if (subtopic === 'words/state') {
       syncWordsFromState(data.words || []);
     }
@@ -943,13 +938,11 @@ function handleMqttMessage(topic, data) {
     }
   } else if (currentMode === 'send') {
     if (subtopic === 'send/feedback') {
-      // Принимаем только ответы на свою отправку или без msgId (совместимость)
       if (data.msgId) {
         if (!activeSend || activeSend.msgId !== data.msgId) return;
       } else if (activeSend && data.word && data.word !== activeSend.word) {
         return;
       }
-      // Ответ оператора получен — доставка состоялась
       if (activeSend) finishSend({ clearInput: true });
       if (data.status === 'blocked') {
         showSendFeedback('🚫 ' + (data.reason || 'Послание содержит запрещённые слова!'), 'error');
@@ -1047,12 +1040,12 @@ function initOperatorMode() {
 
   connectMqtt();
 
-  // Сигнал присутствия оператора каждые 15 секунд — гости видят статус связи
   setInterval(() => {
     if (mqttConnected) publishMessage('operator/ready', { ts: Date.now() }, true);
   }, 15000);
 
   setTimeout(generateOperatorQR, 300);
+  startBrokerProbes(); // <-- ЗДЕСЬ ЭТО УМЕСТНО (только для оператора)
 }
 
 function getStoredAsset(key) {
@@ -1095,7 +1088,6 @@ function initGuestMode() {
   }
   loadGuestAssets();
   generateGuestQR();
-  // Резервный канал: если оператор на этом же устройстве — берём слова из localStorage
   loadWordsLocal();
   if (words.length > 0 && typeof mqtt === 'undefined') {
     words.forEach((w, i) => setTimeout(() => spawnBubble(w.word, w.color, w.id), i * 700));
@@ -1125,7 +1117,7 @@ function initSendMode() {
   wireSendForm();
   if (!roomId) {
     const info = document.getElementById('sendRoomInfo');
-    info.textContent = '❌ Не указан ID комнаты. Откройте ссылку с QR-кода.';
+    info.textContent = '❌ Не указан ID комнаты. Отсканируйте QR-код с экрана!';
     info.style.color = '#ff4a4a';
     return;
   }
@@ -1135,10 +1127,14 @@ function initSendMode() {
   sendInput.addEventListener('keypress', (e) => {
     if (e.key === 'Enter') sendWord();
   });
-  sendInput.focus();
+  
+  // Оптимизация: мягкий фокус, который не ломает верстку на iOS
+  setTimeout(() => {
+    try { sendInput.focus(); } catch(e) {}
+  }, 500);
 
   connectMqtt();
-  startBrokerProbes();
+  // УДАЛЕНО: startBrokerProbes(); <-- Это вызывало утечку соединений у гостя!
 
   if (opStatusTimer) clearInterval(opStatusTimer);
   updateOpStatus();
@@ -1167,6 +1163,7 @@ function sendWord() {
     if (name && isBlocked(name)) { showSendFeedback('🚫 В подписи запрещённые слова!', 'error'); return; }
     try { localStorage.setItem('ny-sender-name', name); } catch(e) {}
   }
+  
   if (!mqttConnected) {
     showSendFeedback('❌ Нет соединения с сервером. Проверьте интернет.', 'error');
     return;
@@ -1180,7 +1177,7 @@ function sendWord() {
   activeSend = { msgId: msgId, word: word, color: color, name: name, retries: 0, timers: [] };
 
   const attempt = () => {
-    if (!activeSend || activeSend.msgId !== msgId) return; // уже получен ответ
+    if (!activeSend || activeSend.msgId !== msgId) return;
     const sent = publishMessage('send/word', {
       word: word, color: color, name: name, fromGuest: true, timestamp: Date.now(), msgId: msgId
     });
@@ -1188,7 +1185,6 @@ function sendWord() {
       finishSend({ clearInput: false, text: '❌ Не удалось отправить. Проверьте интернет.', word: word });
       return;
     }
-    // Повтор каждые 2 секунды, пока не дойдёт ответ оператора (до 3 повторов)
     const t = setTimeout(() => {
       if (!activeSend || activeSend.msgId !== msgId) return;
       activeSend.retries++;
@@ -1204,7 +1200,6 @@ function sendWord() {
   attempt();
 }
 
-// Завершение отправки: clearInput=true — слово принято, false — вернуть в поле, чтобы не потерялось
 function finishSend(result) {
   const btn = document.getElementById('sendBtn');
   const input = document.getElementById('sendInput');
@@ -1216,10 +1211,10 @@ function finishSend(result) {
   btn.textContent = '✨ Отправить';
   if (result) {
     if (result.clearInput) input.value = '';
-    else if (!input.value && result.word) input.value = result.word; // слово не потерялось
+    else if (!input.value && result.word) input.value = result.word;
     showSendFeedback(result.text || '', result.type || 'error');
   }
-  setTimeout(() => input.focus(), 100);
+  setTimeout(() => { try { input.focus(); } catch(e) {} }, 100);
 }
 
 function updateOpStatus() {
@@ -1294,14 +1289,18 @@ function applyModerationUI() {
 
 // ===== ОБРАБОТКА НОВОГО СЛОВА (оператор) =====
 function handleNewWord(data) {
-  // Дедупликация: при повторах одно слово не попадает в очередь дважды
+  let isDuplicate = false;
   if (data.msgId) {
-    if (processedMsgIds.has(data.msgId)) return;
-    processedMsgIds.add(data.msgId);
-    if (processedMsgIds.size > 500) {
-      processedMsgIds.delete(processedMsgIds.values().next().value);
+    if (processedMsgIds.has(data.msgId)) {
+      isDuplicate = true;
+    } else {
+      processedMsgIds.add(data.msgId);
+      if (processedMsgIds.size > 500) {
+        processedMsgIds.delete(processedMsgIds.values().next().value);
+      }
     }
   }
+
   if (isBlocked(data.word)) {
     publishMessage('send/feedback', { status: 'blocked', reason: 'Послание содержит запрещённые слова', word: data.word, msgId: data.msgId });
     return;
@@ -1310,14 +1309,24 @@ function handleNewWord(data) {
     publishMessage('send/feedback', { status: 'blocked', reason: 'Подпись содержит запрещённые слова', word: data.word, msgId: data.msgId });
     return;
   }
+
   if (moderationMode === 'auto') {
-    // Авто-цензура: стоп-слова уже отсечены выше, остальные — сразу на экран
     const id = 'w' + Date.now() + Math.floor(Math.random() * 1000);
     publishMessage('approved/word', { word: data.word, color: data.color, id: id, fromGuest: true, name: data.name || '' });
     addWordToState(data.word, data.color, true, id, data.name);
     publishMessage('send/feedback', { status: 'approved', word: data.word, msgId: data.msgId });
     return;
   }
+
+  // Оптимизация: если это дубликат (повторная отправка из-за таймаута), не добавляем его в очередь дважды, но подтверждаем гостю, что он в очереди
+  if (isDuplicate) {
+    const exists = pending.some(p => p.word === data.word && p.name === data.name);
+    if (exists) {
+      publishMessage('send/feedback', { status: 'pending', word: data.word, msgId: data.msgId });
+      return;
+    }
+  }
+
   pending.push({
     word: data.word,
     color: data.color,
@@ -1333,39 +1342,6 @@ function handleNewWord(data) {
 
 function savePending() {
   try { localStorage.setItem('ny-pending', JSON.stringify(pending)); } catch(e) {}
-}
-
-function loadPending() {
-  try {
-    const saved = JSON.parse(localStorage.getItem('ny-pending') || '[]');
-    pending = Array.isArray(saved) ? saved : [];
-  } catch(e) { pending = []; }
-}
-
-// ===== МОДЕРАЦИЯ =====
-function approveWord(index) {
-  const item = pending[index];
-  if (!item) return;
-  pending.splice(index, 1);
-  savePending();
-
-  const id = 'w' + Date.now() + Math.floor(Math.random() * 1000);
-  // Мгновенный пузырь на экране зрителей
-  publishMessage('approved/word', { word: item.word, color: item.color, id: id, fromGuest: true, name: item.name || '' });
-  // И в общий список (для магии и новых подключений)
-  addWordToState(item.word, item.color, true, id, item.name);
-
-  loadModerationQueue();
-}
-
-function rejectWord(index) {
-  const item = pending[index];
-  pending.splice(index, 1);
-  savePending();
-  if (item) {
-    publishMessage('send/feedback', { status: 'rejected', word: item.word });
-  }
-  loadModerationQueue();
 }
 
 function loadModerationQueue() {
@@ -1585,7 +1561,7 @@ function readFileAsset(event, saveFn, btnId) {
       localStorage.setItem('ny-assets-changed', Date.now().toString());
       saveFn(e.target.result);
     } catch(err) {
-      alert('Не удалось сохранить изображение (переполнена память браузера).');
+      alert('Не удалось сохранить изображение (переполнена память браузера). Попробуйте файл меньшего размера.');
     }
     updateUploadButtonState(btnId, true);
     event.target.value = '';
@@ -1612,7 +1588,7 @@ function openGuestScreen() {
   const guestUrl = baseUrl + '?room=' + roomId + '#guest';
   const guestWindow = window.open(guestUrl, '_blank', 'width=1200,height=800');
   if (!guestWindow) {
-    alert('Браузер заблокировал всплывающее окно. Разрешите всплывающие окна.');
+    alert('Браузер заблокировал всплывающее окно. Разрешите всплывающие окна для этого сайта.');
     return;
   }
   setTimeout(() => updateStatus('connected', '✅ Вкладка открыта'), 1000);
@@ -1637,20 +1613,17 @@ function addWord() {
 function resetAll() {
   if (!confirm('Сбросить всё: слова, очередь модерации, финальную надпись и загруженные изображения?')) return;
 
-  // 1. Слова и очередь
   words = [];
   pending = [];
   saveWordsLocal();
-  savePending();
+  try { localStorage.removeItem('ny-pending'); } catch(e) {}
 
-  // 2. Фоны — дефолтные
   try {
     localStorage.removeItem('ny-bg-asset');
     localStorage.removeItem('ny-tree-asset');
     localStorage.setItem('ny-assets-changed', Date.now().toString());
   } catch(e) {}
 
-  // 3. Поля оператора
   document.getElementById('wordInput').value = '';
   document.getElementById('finalInput').value = '';
   document.getElementById('finalText').textContent = '';
@@ -1660,9 +1633,7 @@ function resetAll() {
   renderWordsList();
   loadModerationQueue();
 
-  // 4. Пустой retained-список: даже экран, открытый позже, получит чистоту
   publishMessage('words/state', { words: [] }, true);
-  // 5. Сброс экрана зрителей + очистка фонов там
   publishShowState('idle', 'idle-' + Date.now().toString(36), '');
   publishMessage('operator/reset', { clearAssets: true });
 }
@@ -1692,7 +1663,7 @@ function startShow() {
       isStarted = false;
       btn.textContent = '🚀 ЗАПУСТИТЬ МАГИЮ';
       btn.disabled = words.length === 0;
-      updateStatus('error', '❌ Нет связи с сервером. Магия не отправлена — проверьте интернет и нажмите ещё раз.');
+      updateStatus('error', '❌ Нет связи с сервером. Проверьте интернет и нажмите ещё раз.');
     }
   }
   tryPublish();
@@ -1724,7 +1695,7 @@ function loadGuestAssets() {
 }
 
 function syncWordsFromState(stateWords) {
-  if (magicStarted) return; // во время магии ничего не подсыпаем
+  if (magicStarted) return;
   stateWords.forEach((w, i) => {
     if (!w || !w.id || shownIds.has(w.id)) return;
     setTimeout(() => spawnBubble(w.word, w.color, w.id, w.name), Math.random() * 1500 + i * 400);
@@ -1757,9 +1728,9 @@ function spawnBubble(word, color, id, name) {
   bubble.style.color = color;
   bubble.style.boxShadow = `0 5px 20px rgba(0,0,0,0.3), 0 0 30px ${color}`;
 
-  const bottomPct = Math.random() * 36 + 4;                 // старт по высоте
-  const dur = (96 - bottomPct) / 9 + 2.5;                   // скорость
-  bubble.style.left = (Math.random() * 77 + 3) + '%';       // почти вся ширина
+  const bottomPct = Math.random() * 36 + 4;
+  const dur = (96 - bottomPct) / 9 + 2.5;
+  bubble.style.left = (Math.random() * 77 + 3) + '%';
   bubble.style.bottom = bottomPct + '%';
   bubble.style.setProperty('--dur', dur + 's');
 
@@ -1773,8 +1744,6 @@ function spawnBubble(word, color, id, name) {
 }
 
 // ===== МАГИЯ =====
-// Кадровый тик с резервом: requestAnimationFrame + таймер 40 мс.
-// Если вкладка в фоне и браузер тормозит кадры — шоу продолжается на таймере.
 function nextFrame(fn) {
   let done = false;
   const once = () => {
@@ -1808,7 +1777,6 @@ function startMagic(magicWords, finalMessage) {
   const container = document.getElementById('magicContainer');
   container.innerHTML = '';
 
-  // Мгновенная раскладка всех слов по всему экрану
   const n = magicWords.length;
   const cols = Math.max(1, Math.ceil(Math.sqrt(n * 1.7)));
   const rows = Math.ceil(n / cols);
@@ -1837,12 +1805,9 @@ function startMagic(magicWords, finalMessage) {
     setTimeout(() => el.classList.add('pulse'), 500 + Math.random() * 250);
   });
 
-  // Спокойная пульсация ~3 с; вращение картинки идёт параллельно,
-  // общий взрыв (слова + картинка) запускается в конце вращения
   startTreeSequence(finalMessage);
 }
 
-// Взрыв облачков со словами: частицы из каждого облачка + растворение
 let wordBurstDone = false;
 function buildWordBurst() {
   if (wordBurstDone) return [];
@@ -2023,7 +1988,6 @@ function resetGuestScreen(clearAssets) {
   const ctx = canvas.getContext('2d');
   ctx.clearRect(0, 0, canvas.width, canvas.height);
 
-  // Дефолтные фоны: пустое небо, без изображений
   if (clearAssets) {
     try {
       localStorage.removeItem('ny-bg-asset');
