@@ -651,6 +651,7 @@ let processedMsgIds = new Set(); // дедупликация повторно д
 let activeSend = null;           // текущая отправка гостя: {msgId, word, color, retries, timers}
 let opLastSeen = 0;              // время последнего сигнала оператора (для страницы отправки)
 let opStatusTimer = null;
+let probeClients = [];  // зонды пульта: держат указатель активного сервера на всех брокерах
 
 // ===== Слова (единый источник правды) =====
 let words = [];            // [{id, word, color, fromGuest}]
@@ -740,12 +741,49 @@ function handleDisconnect(statusText) {
   if (connFailures >= 2) {
     switchingBroker = true;
     brokerIndex = (brokerIndex + 1) % MQTT_BROKERS.length;
+    publishPointerFromProbes(); // сообщаем гостям, за каким сервером идти
     updateStatus('waiting', '🔄 Пробую запасной сервер (это редко, около минуты)...');
     try { mqttClient.end(true); } catch(e) {}
     setTimeout(connectMqtt, 800);
     return;
   }
   updateStatus('waiting', statusText);
+}
+
+// ===== Указатель активного сервера =====
+// Пульт публикует на ВСЕХ брокерах retained-сообщение с номером активного сервера.
+// Гости и экран следуют за пультом — так стенд никогда не разъезжается по разным серверам.
+function pointerTopic() {
+  return MQTT_TOPIC_PREFIX + roomId + '/broker/pointer';
+}
+
+function publishPointerFromProbes() {
+  if (currentMode !== 'operator') return;
+  const payload = JSON.stringify({ broker: brokerIndex, ts: Date.now() });
+  probeClients.forEach((c) => {
+    if (c && c.connected) {
+      try { c.publish(pointerTopic(), payload, { qos: 1, retain: true }); } catch(e) {}
+    }
+  });
+}
+
+function startBrokerProbes() {
+  if (typeof mqtt === 'undefined') return;
+  MQTT_BROKERS.forEach((url, i) => {
+    try {
+      const c = mqtt.connect(url, {
+        clientId: 'ny-probe-' + Math.random().toString(36).substring(2, 10),
+        clean: true,
+        connectTimeout: 15000,
+        reconnectPeriod: 8000
+      });
+      c.on('connect', () => {
+        // При каждом подключении зонда — обновляем указатель (в т.ч. после обрывов)
+        publishPointerFromProbes();
+      });
+      probeClients[i] = c;
+    } catch(e) { probeClients[i] = null; }
+  });
 }
 
 function connectMqtt() {
@@ -810,6 +848,7 @@ function onMqttConnected() {
     publishMessage('operator/ready', { roomId: roomId }, true);
     publishWordsState(); // удерживаемый список слов
     publishMessage('moderation/state', { mode: moderationMode }, true); // удерживаемый режим модерации
+    publishPointerFromProbes(); // указатель активного сервера на всех брокерах
     applyScaleUI();
     publishScale(); // удерживаемые настройки размера
   } else if (currentMode === 'guest') {
@@ -852,6 +891,18 @@ function publishMessage(subtopic, data, retain) {
 
 function handleMqttMessage(topic, data) {
   const subtopic = topic.replace(MQTT_TOPIC_PREFIX + roomId + '/', '');
+
+  // Указатель активного сервера от пульта: если мы не на его сервере — переезжаем за ним
+  if (subtopic === 'broker/pointer' && currentMode !== 'operator') {
+    const idx = Number(data.broker);
+    if (Number.isInteger(idx) && idx >= 0 && idx < MQTT_BROKERS.length && idx !== brokerIndex && !switchingBroker) {
+      switchingBroker = true;
+      brokerIndex = idx;
+      try { mqttClient.end(true); } catch(e) {}
+      setTimeout(connectMqtt, 500);
+    }
+    return;
+  }
 
   if (currentMode === 'operator') {
     if (subtopic === 'guest/ready') {
@@ -1087,6 +1138,7 @@ function initSendMode() {
   sendInput.focus();
 
   connectMqtt();
+  startBrokerProbes();
 
   if (opStatusTimer) clearInterval(opStatusTimer);
   updateOpStatus();
